@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { auth } from "@/auth";
+import { encryptToken } from "@/lib/utils/crypto";
 import { z } from "zod";
 
 const schema = z.object({
@@ -33,16 +34,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
 
   const { faqs, ...businessData } = parsed.data;
+  // Encrypt the page access token before persisting
+  const encryptedToken = encryptToken(businessData.accessToken);
 
   const business = await prisma.business.upsert({
     where: { instagramPageId: businessData.instagramPageId },
     create: {
       ...businessData,
+      accessToken: encryptedToken,
       hours: businessData.hours ?? {},
       notifyEmails: businessData.notifyEmails ?? []
     },
     update: {
       ...businessData,
+      accessToken: encryptedToken,
       hours: businessData.hours ?? {},
       notifyEmails: businessData.notifyEmails ?? []
     }

@@ -11,7 +11,11 @@ import {
 import { runLeadCaptureIfNeeded } from "@/lib/leads/capture";
 import { updateLeadTag } from "@/lib/rules/tagger";
 import { handleHandoff } from "@/lib/instagram/handoff";
+import { decryptToken, isEncrypted } from "@/lib/utils/crypto";
+import { initSentry, captureError } from "@/lib/utils/sentry";
 import type { QueueEvent, BusinessHours } from "@/types";
+
+initSentry();
 
 const CONFIDENCE_THRESHOLD = 0.6;
 
@@ -42,6 +46,11 @@ async function processOne(raw: string) {
     return;
   }
 
+  // Decrypt access token (encrypted at rest in DB)
+  const accessToken = isEncrypted(business.accessToken)
+    ? decryptToken(business.accessToken)
+    : business.accessToken;
+
   await trackInbound(event.senderId);
 
   const convo = await getOrCreateConversation(business.id, event.senderId);
@@ -54,7 +63,7 @@ async function processOne(raw: string) {
   await saveMessage(convo.id, "INBOUND", event.messageText);
 
   if (!isWithinBusinessHours(business.hours as BusinessHours)) {
-    await sendReply(event.senderId, business.offHoursMessage, business.accessToken);
+    await sendReply(event.senderId, business.offHoursMessage, accessToken);
     await saveMessage(convo.id, "OUTBOUND", business.offHoursMessage);
     return;
   }
@@ -63,33 +72,37 @@ async function processOne(raw: string) {
     event.messageText.toLowerCase().includes(k.toLowerCase())
   );
   if (isEscalation) {
-    await handleHandoff(convo, business, event.senderId, "ESCALATION_KEYWORD");
+    // Pass decrypted token into handoff so it can call sendReply
+    const businessWithToken = { ...business, accessToken };
+    await handleHandoff(convo, businessWithToken, event.senderId, "ESCALATION_KEYWORD");
     await updateLeadTag(convo.id, event.messageText, { escalationKeywordMatched: true });
     return;
   }
 
   const faq = await matchFAQ(event.messageText, business.id);
   if (faq) {
-    await sendReply(event.senderId, faq.answer, business.accessToken);
+    await sendReply(event.senderId, faq.answer, accessToken);
     await saveMessage(convo.id, "OUTBOUND", faq.answer, "FAQ_MATCH");
     await incrementFAQMatchCount(faq.id);
   } else {
     const ai = await getAIReply(event.messageText, business, convo.id);
     if (ai.confidence < CONFIDENCE_THRESHOLD) {
-      await handleHandoff(convo, business, event.senderId, "LOW_CONFIDENCE");
+      const businessWithToken = { ...business, accessToken };
+      await handleHandoff(convo, businessWithToken, event.senderId, "LOW_CONFIDENCE");
       await updateLeadTag(convo.id, event.messageText, { lowConfidence: true });
       return;
     }
-    await sendReply(event.senderId, ai.text, business.accessToken);
+    await sendReply(event.senderId, ai.text, accessToken);
     await saveMessage(convo.id, "OUTBOUND", ai.text, "AI_REPLY", ai.confidence);
   }
 
+  const businessWithToken = { ...business, accessToken };
   await runLeadCaptureIfNeeded(
     convo,
-    business,
+    businessWithToken,
     event.senderId,
     event.messageText,
-    business.accessToken
+    accessToken
   );
 
   await updateLeadTag(convo.id, event.messageText);
@@ -104,10 +117,10 @@ async function main() {
       if (!item) continue;
 
       await processOne(item[1]).catch((e) => {
-        console.error("Process failed:", e);
+        captureError(e, { queue: "dm:queue", raw: item[1].slice(0, 200) });
       });
     } catch (e) {
-      console.error("Worker loop error:", e);
+      captureError(e, { context: "worker_loop" });
       await new Promise((r) => setTimeout(r, 1000));
     }
   }

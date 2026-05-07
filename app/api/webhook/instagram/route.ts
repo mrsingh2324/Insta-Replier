@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyHmacSignature } from "@/lib/instagram/webhook";
 import { redis } from "@/lib/redis/client";
+import { fixedWindow } from "@/lib/utils/rate-limiter";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -17,6 +18,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  // Rate limit: 60 POST requests per minute per IP (protects against replay floods)
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const allowed = await fixedWindow(`webhook:ip:${ip}`, 60, 60);
+  if (!allowed) {
+    return new NextResponse("Too Many Requests", { status: 429 });
+  }
+
   const rawBody = await req.text();
   const signature = req.headers.get("x-hub-signature-256") ?? "";
 
