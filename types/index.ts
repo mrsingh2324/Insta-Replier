@@ -16,6 +16,7 @@ export type CaptureState =
   | "AWAITING_NAME"
   | "AWAITING_PHONE"
   | "AWAITING_SERVICE"
+  | "AWAITING_HANDOFF_PHONE"
   | "COMPLETE";
 
 export interface BusinessHours {

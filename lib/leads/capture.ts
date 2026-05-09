@@ -14,6 +14,41 @@ export async function getOrCreateLead(conversationId: string, businessId: string
   });
 }
 
+export async function setLeadCaptureState(conversationId: string, state: CaptureState) {
+  await redis.setex(`lead:state:${conversationId}`, TTL, state);
+}
+
+function normalizePhone(text: string): string {
+  return text.replace(/[^\d+]/g, "").slice(0, 20);
+}
+
+export async function continueHandoffPhoneCapture(
+  conversation: Conversation,
+  business: Business,
+  lastInboundText: string
+) {
+  const stateKey = `lead:state:${conversation.id}`;
+  const state = ((await redis.get(stateKey)) ?? "IDLE") as CaptureState;
+  if (state !== "AWAITING_HANDOFF_PHONE" && state !== "AWAITING_PHONE") return false;
+
+  const phone = normalizePhone(lastInboundText);
+  if (phone.replace(/\D/g, "").length < 8) return false;
+
+  const lead = await getOrCreateLead(conversation.id, business.id);
+  const updated = await prisma.lead.update({
+    where: { id: lead.id },
+    data: { phone, status: "ESCALATED" }
+  });
+  await redis.setex(stateKey, TTL, "COMPLETE");
+
+  const { sendCustomerWhatsAppFollowUp } = await import("./customer-whatsapp");
+  await sendCustomerWhatsAppFollowUp(updated.id, "MANUAL");
+
+  const { syncLeadToExternals } = await import("./store");
+  syncLeadToExternals(updated.id).catch((e) => console.error("Sync failed:", e));
+  return true;
+}
+
 export async function runLeadCaptureIfNeeded(
   conversation: Conversation,
   business: Business,
@@ -56,7 +91,7 @@ export async function runLeadCaptureIfNeeded(
   if (state === "AWAITING_PHONE") {
     await prisma.lead.update({
       where: { id: lead.id },
-      data: { phone: lastInboundText.replace(/[^\d+]/g, "").slice(0, 20) }
+      data: { phone: normalizePhone(lastInboundText) }
     });
     const services = (business.services as ServiceItem[] | null) ?? [];
     const top3 = services
@@ -77,7 +112,7 @@ export async function runLeadCaptureIfNeeded(
   }
 
   if (state === "AWAITING_SERVICE") {
-    await prisma.lead.update({
+    const updated = await prisma.lead.update({
       where: { id: lead.id },
       data: {
         serviceInterest: lastInboundText.slice(0, 200),
@@ -87,6 +122,6 @@ export async function runLeadCaptureIfNeeded(
     await redis.setex(stateKey, TTL, "COMPLETE");
 
     const { syncLeadToExternals } = await import("./store");
-    syncLeadToExternals(lead.id).catch((e) => console.error("Sync failed:", e));
+    syncLeadToExternals(updated.id).catch((e) => console.error("Sync failed:", e));
   }
 }

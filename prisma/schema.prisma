@@ -121,6 +121,10 @@ model Lead {
   notes           String?
   crmId           String?
   sheetsRowId     String?
+  sheetsSyncedAt  DateTime?
+  sheetsSyncError String?
+  whatsappSentAt  DateTime?
+  whatsappError   String?
   capturedAt      DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt

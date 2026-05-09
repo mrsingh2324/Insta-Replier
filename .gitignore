@@ -16,5 +16,4 @@ node_modules/
 *.pem
 npm-debug.log*
 
-# Prisma
-prisma/migrations/
+# Prisma migrations should be committed for production deploys.

@@ -9,8 +9,32 @@ export async function syncLeadToExternals(leadId: string) {
   });
   if (!lead) return;
 
-  await Promise.allSettled([
-    lead.business.sheetId ? appendLeadRow(lead.business.sheetId, lead) : Promise.resolve(),
-    syncLeadToHubspot(leadId)
-  ]);
+  const tasks: Promise<unknown>[] = [syncLeadToHubspot(leadId)];
+
+  if (lead.business.sheetId) {
+    tasks.push(
+      appendLeadRow(lead.business.sheetId, lead)
+        .then((rowId) =>
+          prisma.lead.update({
+            where: { id: lead.id },
+            data: {
+              sheetsRowId: typeof rowId === "string" ? rowId : lead.sheetsRowId,
+              sheetsSyncedAt: rowId ? new Date() : lead.sheetsSyncedAt,
+              sheetsSyncError: rowId ? null : lead.sheetsSyncError
+            }
+          })
+        )
+        .catch((error) =>
+          prisma.lead.update({
+            where: { id: lead.id },
+            data: {
+              sheetsSyncError:
+                error instanceof Error ? error.message.slice(0, 1000) : "Google Sheets sync failed"
+            }
+          })
+        )
+    );
+  }
+
+  await Promise.allSettled(tasks);
 }

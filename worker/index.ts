@@ -2,15 +2,16 @@ import "dotenv/config";
 import { redis } from "@/lib/redis/client";
 import { prisma } from "@/lib/db/prisma";
 import { matchFAQ, incrementFAQMatchCount } from "@/lib/rules/matcher";
-import { getAIReply } from "@/lib/ai/claude";
+import { getAIReply } from "@/lib/ai/gemini";
 import { sendReply, trackInbound } from "@/lib/instagram/sender";
 import {
   getOrCreateConversation,
   saveMessage
 } from "@/lib/instagram/conversations";
-import { runLeadCaptureIfNeeded } from "@/lib/leads/capture";
+import { continueHandoffPhoneCapture, runLeadCaptureIfNeeded } from "@/lib/leads/capture";
 import { updateLeadTag } from "@/lib/rules/tagger";
 import { handleHandoff } from "@/lib/instagram/handoff";
+import { getInstagramProfile } from "@/lib/instagram/client";
 import { decryptToken, isEncrypted } from "@/lib/utils/crypto";
 import { initSentry, captureError } from "@/lib/utils/sentry";
 import type { QueueEvent, BusinessHours } from "@/types";
@@ -56,11 +57,25 @@ async function processOne(raw: string) {
   const convo = await getOrCreateConversation(business.id, event.senderId);
 
   if (convo.status === "WAITING_HUMAN") {
-    console.log(`Conversation ${convo.id} waiting for human, skipping`);
+    await saveMessage(convo.id, "INBOUND", event.messageText);
+    await continueHandoffPhoneCapture(convo, business, event.messageText);
+    console.log(`Conversation ${convo.id} waiting for human, automation paused`);
     return;
   }
 
   await saveMessage(convo.id, "INBOUND", event.messageText);
+  getInstagramProfile(event.senderId, accessToken)
+    .then((profile) => {
+      const handle = profile?.username ?? profile?.name;
+      if (!handle) return;
+      return prisma.lead
+        .update({
+          where: { conversationId: convo.id },
+          data: { instagramHandle: String(handle).slice(0, 100) }
+        })
+        .catch(() => {});
+    })
+    .catch(() => {});
 
   if (!isWithinBusinessHours(business.hours as BusinessHours)) {
     await sendReply(event.senderId, business.offHoursMessage, accessToken);
