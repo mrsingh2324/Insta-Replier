@@ -1,4 +1,4 @@
-import { auth } from "@/auth";
+import { auth, signOut } from "@/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { LayoutDashboard, Users, MessageSquare, HelpCircle, Settings, LogOut, Zap } from "lucide-react";
@@ -41,13 +41,20 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
         <div className="border-t p-4">
           <div className="text-xs text-muted-foreground mb-2">{session.user?.email}</div>
-          <Link
-            href="/api/auth/signout"
-            className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          <form
+            action={async () => {
+              "use server";
+              await signOut({ redirectTo: "/login" });
+            }}
           >
-            <LogOut className="h-3 w-3" />
-            Sign out
-          </Link>
+            <button
+              type="submit"
+              className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <LogOut className="h-3 w-3" />
+              Sign out
+            </button>
+          </form>
         </div>
       </aside>
 

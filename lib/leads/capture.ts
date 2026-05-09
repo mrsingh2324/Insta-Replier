@@ -26,8 +26,12 @@ export async function runLeadCaptureIfNeeded(
   const lead = await getOrCreateLead(conversation.id, business.id);
 
   if (state === "IDLE" && !lead.name) {
-    await sendReply(senderId, "By the way, may I know your name?", accessToken);
-    await redis.setex(stateKey, TTL, "AWAITING_NAME");
+    try {
+      await sendReply(senderId, "By the way, may I know your name?", accessToken);
+      await redis.setex(stateKey, TTL, "AWAITING_NAME");
+    } catch {
+      // 24h window expired — skip capture silently
+    }
     return;
   }
 
@@ -36,12 +40,16 @@ export async function runLeadCaptureIfNeeded(
       where: { id: lead.id },
       data: { name: lastInboundText.slice(0, 100) }
     });
-    await sendReply(
-      senderId,
-      `Thank you ${lastInboundText.slice(0, 50)}! Could you share your phone number so we can follow up?`,
-      accessToken
-    );
-    await redis.setex(stateKey, TTL, "AWAITING_PHONE");
+    try {
+      await sendReply(
+        senderId,
+        `Thank you ${lastInboundText.slice(0, 50)}! Could you share your phone number so we can follow up?`,
+        accessToken
+      );
+      await redis.setex(stateKey, TTL, "AWAITING_PHONE");
+    } catch {
+      await redis.del(stateKey);
+    }
     return;
   }
 
@@ -55,12 +63,16 @@ export async function runLeadCaptureIfNeeded(
       .slice(0, 3)
       .map((s) => s.name)
       .join(", ");
-    await sendReply(
-      senderId,
-      `Which service are you interested in?${top3 ? ` (e.g., ${top3})` : ""}`,
-      accessToken
-    );
-    await redis.setex(stateKey, TTL, "AWAITING_SERVICE");
+    try {
+      await sendReply(
+        senderId,
+        `Which service are you interested in?${top3 ? ` (e.g., ${top3})` : ""}`,
+        accessToken
+      );
+      await redis.setex(stateKey, TTL, "AWAITING_SERVICE");
+    } catch {
+      await redis.del(stateKey);
+    }
     return;
   }
 
